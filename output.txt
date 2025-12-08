@@ -1,0 +1,43 @@
+============================================================
+WEB SCRAPER & CHUNK PROCESSOR TEST
+URL: https://pypi.org
+============================================================
+
+[1] PARAGRAPH-BASED PROCESSING
+----------------------------------------
+✅ Scraped: https://policies.python.org/pypi.org/Terms-of-Service/
+   Paragraphs: 82
+   Chunks: 19
+
+   Statistics:
+   - Max: 1459 chars (~364 tokens)
+   - Min: 670 chars
+   - Avg: 1213 chars
+   - Token limit: ✅ PASS
+
+   Sample Chunk:
+   ------------------------------------
+   Thank you for using PyPI!
+   Please read this Terms of Service agreement carefully
+   before accessing or using PyPI.
+   Because it is such an important contract between us and our users,
+   we have tried to make it as clear as possible.
+
+----------------------------------------
+[2] SECTION-AWARE PROCESSING
+----------------------------------------
+✅ Sections: 48
+   1. [Python Package Index (PyPI) Terms o...]
+   2. [Definitions]
+   3. [Account Terms]
+   ... +45 more
+   Section chunks: 50
+
+============================================================
+SUMMARY
+============================================================
+Scraper:     ✅ Working
+Chunks:      19
+Token Limit: ✅ Within 512
+Validation:  ✅ Enabled
+============================================================
