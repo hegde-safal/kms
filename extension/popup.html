@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Privacy Policy Analyzer</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <img src="icon.png" alt="Logo" class="logo">
+            <h1>Privacy Analyzer</h1>
+        </header>
+
+        <div class="main-content">
+            <div id="initial-view">
+                <p class="description">Analyze the current site's privacy policy for risks and hidden clauses.</p>
+                <button id="analyze-btn" class="primary-btn">Analyze Current Site</button>
+                <div id="error-msg" class="error hidden"></div>
+            </div>
+
+            <div id="loading-view" class="hidden">
+                <div class="spinner"></div>
+                <p>Analyzing policy... this may take a moment.</p>
+            </div>
+
+            <div id="results-view" class="hidden">
+                <div class="score-card">
+                    <span class="score-label">Risk Level</span>
+                    <h2 id="risk-level">Medium</h2>
+                </div>
+
+                <div class="summary-section">
+                    <h3>Detected Categories</h3>
+                    <ul id="categories-list">
+                        <!-- Categories will be injected here -->
+                    </ul>
+                </div>
+
+                <button id="reset-btn" class="secondary-btn">Analyze Another Site</button>
+            </div>
+        </div>
+    </div>
+    <script src="popup.js"></script>
+</body>
+
+</html>

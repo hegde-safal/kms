@@ -2,8 +2,20 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 import torch
+from fastapi.middleware.cors import CORSMiddleware
+from web_scrapper import get_terms_text
+from chunk_processor import chunk_paragraphs_char_based
+from datetime import datetime
 
 app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Allows all origins
+    allow_credentials=True,
+    allow_methods=["*"],  # Allows all methods
+    allow_headers=["*"],  # Allows all headers
+)
 
 # Available models
 AVAILABLE_MODELS = {
@@ -11,7 +23,7 @@ AVAILABLE_MODELS = {
     "deberta": "Hacktrix-121/deberta-v3-base-opp115-multilabel",
     "deberta-v2": "Hacktrix-121/deberta-v3-base-opp115-multilabel-v2"
 }
-DEFAULT_MODEL = "bert"
+DEFAULT_MODEL = "deberta-v2"
 
 LABELS = [
     "First Party Collection/Use", "Third Party Sharing/Collection", "User Choice/Control", 
@@ -77,9 +89,47 @@ def risk_summary(risks):
     pct = {lvl: round(100*counts.get(lvl,0)/total, 1) if total else 0 for lvl in ["high","medium","low"]}
     return pct
 
+def aggregate_results(chunk_results):
+    """Average scores across chunks, then apply threshold."""
+    if not chunk_results:
+        return {"labels": [], "scores": [], "risks": [], "risk_percentage": {}}
+
+    num_chunks = len(chunk_results)
+    # Initialize aggregated scores with 0.0 for each label
+    aggregated_scores = [0.0] * len(LABELS)
+    
+    for result in chunk_results:
+        # result["scores"] is a list of floats
+        for i, score in enumerate(result["scores"]):
+            # Max Pooling: Keep the highest score found for this label across all chunks
+            if score > aggregated_scores[i]:
+                aggregated_scores[i] = score
+    
+    # Apply thresholds
+    final_labels = []
+    final_risks = []
+    final_indices = []
+    
+    for i, avg_score in enumerate(aggregated_scores):
+        if avg_score > THRESHOLDS.get(i, THRESHOLD):
+            final_labels.append(LABELS[i])
+            final_risks.append(DEFAULT_OPP115_RISK[i])
+            final_indices.append(i)
+            
+    return {
+        "labels": final_labels,
+        "scores": aggregated_scores,
+        "risks": final_risks,
+        "risk_percentage": risk_summary(final_risks)
+    }
+
 # ---- Models ----
 class TextIn(BaseModel):
     text: str
+    model: str = DEFAULT_MODEL
+
+class URLInput(BaseModel):
+    url: str
     model: str = DEFAULT_MODEL
 
 class PredictionOut(BaseModel):
@@ -112,6 +162,60 @@ async def predict(data: TextIn):
         "model_used": model_name,
         "risks": risks,
         "risk_percentage": risk_pct
+    }
+
+@app.post("/analyze-url")
+async def analyze_url(data: URLInput):
+    timestamp = datetime.now().strftime("%H:%M:%S")
+    print(f"\n[{timestamp}] [INFO] 🔍 Analyzing URL: {data.url}")
+    
+    # 1. Scrape the URL
+    terms_url, paragraphs = get_terms_text(data.url)
+    if not paragraphs:
+        print(f"[{timestamp}] [ERROR] ❌ Could not extract content from {data.url}")
+        return {"error": "Could not extract content from URL", "url": data.url}
+    
+    print(f"[{timestamp}] [INFO] ✅ Scraped {len(paragraphs)} paragraphs from {terms_url}")
+
+    # 2. Chunk the content
+    chunks = chunk_paragraphs_char_based(paragraphs)
+    print(f"[{timestamp}] [INFO] 🧩 Created {len(chunks)} chunks for analysis")
+    
+    # 3. Classify each chunk
+    chunk_results = []
+    current_model, current_tokenizer = get_model_and_tokenizer(data.model)
+    
+    # We can batch this or do it sequentially. Sequentially for now to keep it simple/safe with memory.
+    # But we need to reuse the predict logic. 
+    # Let's just call the model directly here to avoid overhead of internal API calls or refactor predict.
+    # Refactoring predict logic into a helper function is cleaner.
+    
+    print(f"[{timestamp}] [INFO] 🤖 Running inference with model: {data.model}...")
+    for i, chunk in enumerate(chunks):
+        # Show chunk preview
+        preview = chunk[:150].replace('\n', ' ') + "..."
+        print(f"[{timestamp}] [INFO]   Processing Chunk {i+1}/{len(chunks)}: \"{preview}\"")
+        
+        inputs = current_tokenizer(chunk, return_tensors="pt", truncation=True, padding=True)
+        with torch.no_grad():
+            logits = current_model(**inputs).logits
+            scores = torch.sigmoid(logits).squeeze().cpu().numpy().tolist()
+            # We just need scores for aggregation
+            chunk_results.append({"scores": scores})
+    
+    # 4. Aggregate results
+    aggregated = aggregate_results(chunk_results)
+    
+    print(f"[{timestamp}] [INFO] 📊 Analysis Complete!")
+    print(f"[{timestamp}] [INFO]    Risk Level: {aggregated['risks']}")
+    for i in chunk_results:
+        print(f"{i}\n")
+    print(f"[{timestamp}] [INFO]    Detected Labels: {aggregated['labels']}")
+    
+    return {
+        "url": terms_url,
+        "chunk_count": len(chunks),
+        "results": aggregated
     }
 
 @app.get("/models")

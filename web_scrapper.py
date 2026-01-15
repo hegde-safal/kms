@@ -37,51 +37,73 @@ def extract_paragraphs_from_url(url):
     """
     try:
         print(f"DEBUG: Fetching {url}...")
-        res = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"}, timeout=15)
+        # Use a more modern and generic User-Agent
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+        res = requests.get(url, headers=headers, timeout=15)
         print(f"DEBUG: Status Code: {res.status_code}")
         
         if res.status_code in [403, 401]:
             print(f"❌ Access Denied (Status {res.status_code}). The website might be blocking scrapers.")
-            return []
+            # Try one more time with a different user agent (mobile)
+            headers["User-Agent"] = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+            print("🔄 Retrying with mobile User-Agent...")
+            res = requests.get(url, headers=headers, timeout=15)
+            if res.status_code in [403, 401]:
+                 return []
             
         res.raise_for_status()
         soup = BeautifulSoup(res.text, "html.parser")
 
-        for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
+        # Aggressive cleanup of non-content
+        for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript", "iframe", "svg", "button", "input", "form"]):
             tag.decompose()
 
         paragraphs = []
 
-        # Prefer real <p> tags
-        for p in soup.find_all("p"):
-            text = " ".join(p.stripped_strings)
-            if text:
-                paragraphs.append(text)
+        # Strategy 1: Look for specific privacy policy containers first
+        content_divs = soup.find_all("div", class_=re.compile(r"privacy|policy|terms|legal|content|article|main", re.I))
+        if content_divs:
+            for div in content_divs:
+                # Extract text from these specific divs
+                texts = [t.strip() for t in div.stripped_strings if len(t.strip()) > 30]
+                paragraphs.extend(texts)
 
-        # If no <p> tags, try some common block-level tags
+        # Strategy 2: Standard <p> tags if Strategy 1 yielded little
+        if len(paragraphs) < 5:
+            for p in soup.find_all("p"):
+                text = " ".join(p.stripped_strings)
+                if text and len(text) > 30: # Filter out tiny captions
+                    paragraphs.append(text)
+
+        # Strategy 3: Generic div/section text if still empty
         if not paragraphs:
-            for tag_name in ("div", "section", "article"):
+            for tag_name in ("div", "section", "article", "li"):
                 for tag in soup.find_all(tag_name):
                     text = " ".join(tag.stripped_strings)
-                    if text and len(text.split()) > 20:  # avoid tiny blocks
+                    if text and len(text.split()) > 15:  # moderate length
                         paragraphs.append(text)
 
-        # Final fallback: split the visible text by double newlines or by length
+        # Strategy 4: The "Nuclear Option" - just get all text and split by newlines
         if not paragraphs:
+            print("⚠ Parsing fallback: Extracting all visible text.")
             visible = "\n".join(soup.stripped_strings)
-            # split on two or more newlines
-            raw_pars = [p.strip() for p in re.split(r"\n{2,}", visible) if p.strip()]
-            if raw_pars:
-                paragraphs = raw_pars
+            # Split by double newlines to preserve some paragraph structure
+            raw_pars = [p.strip() for p in re.split(r"\n{2,}", visible) if len(p.strip()) > 40]
+            paragraphs = raw_pars
 
-        # As a last resort, split the single long text into chunks of ~200-400 words
-        if not paragraphs:
-            visible = " ".join(soup.stripped_strings)
-            words = visible.split()
-            chunk_size = 300
-            paragraphs = [" ".join(words[i : i + chunk_size]) for i in range(0, len(words), chunk_size)]
+        # Deduplicate while preserving order
+        seen = set()
+        unique_paragraphs = []
+        for p in paragraphs:
+            if p not in seen:
+                seen.add(p)
+                unique_paragraphs.append(p)
 
-        return paragraphs
+        return unique_paragraphs
     except Exception as e:
         print(f"[ERROR] Could not extract paragraphs: {e}")
         return []
